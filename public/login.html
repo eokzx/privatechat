@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>PrivateChat — Login</title>
+<link rel="stylesheet" href="login.css">
+</head>
+<body>
+
+<div class="login-wrap">
+  <div class="login-card">
+
+    <div class="logo">PrivateChat</div>
+    <p class="subtitle">Anonymous access. No accounts. No tracking.</p>
+
+    <div class="divider"></div>
+
+    <button class="primary" onclick="register()">
+      Generate anonymous code
+    </button>
+
+    <div class="hint">
+      Save your code. It’s the only way to log in.
+    </div>
+
+    <input id="code" placeholder="Enter your code">
+
+    <button class="secondary" onclick="login()">
+      Enter chat
+    </button>
+
+    <div class="footer">
+      No email • No cookies • Auto-delete chats
+    </div>
+
+  </div>
+</div>
+
+<script>
+async function register(){
+  const r = await fetch('/api/register',{method:'POST'});
+  const j = await r.json();
+  alert("SAVE THIS CODE:\n\n" + j.code);
+}
+
+async function login(){
+  const r = await fetch('/api/login',{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({code: code.value.trim()})
+  });
+
+  if(r.ok){
+    localStorage.code = code.value.trim();
+    location.href = 'chat.html';
+  } else {
+    alert("Invalid code");
+  }
+}
+</script>
+
+</body>
+</html>

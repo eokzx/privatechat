@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Chat</title>
+<link rel="stylesheet" href="chat.css">
+</head>
+<body>
+
+<div class="app">
+  <aside class="sidebar">
+    <h2>Room</h2>
+
+    <input id="room" placeholder="Room name">
+    <input id="pass" placeholder="Password">
+
+    <button id="createBtn">Create</button>
+    <button id="joinBtn">Join</button>
+
+    <div id="status" class="status"></div>
+    <div id="timer" class="timer"></div>
+
+    <button id="extendBtn">Extend +24h</button>
+    <button id="settingsBtn">⚙️ Settings</button>
+    <button class="leave" id="leaveBtn">Leave chat</button>
+  </aside>
+
+  <main>
+    <div class="messages" id="messages"></div>
+
+    <div class="composer">
+      <input id="msg" placeholder="Message">
+      <input type="file" id="file" hidden>
+      <button id="fileBtn">📎</button>
+      <button id="sendBtn">Send</button>
+    </div>
+  </main>
+</div>
+
+<div id="settingsModal" class="modal hidden">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h3>User settings</h3>
+      <button id="closeSettings" class="close">✕</button>
+    </div>
+
+    <div class="modal-body">
+      <label>Nickname</label>
+      <input id="nick">
+
+      <label>Avatar</label>
+      <input type="file" id="avatarFile" accept="image/*">
+    </div>
+
+    <div class="modal-footer">
+      <button id="saveSettings">Save</button>
+    </div>
+  </div>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+
+  if(!localStorage.code){
+    location.href = "login.html";
+    return;
+  }
+
+  const room = document.getElementById("room");
+  const pass = document.getElementById("pass");
+  const msg = document.getElementById("msg");
+  const messages = document.getElementById("messages");
+  const timer = document.getElementById("timer");
+  const status = document.getElementById("status");
+  const fileInput = document.getElementById("file");
+
+  const settingsModal = document.getElementById("settingsModal");
+  const nickInput = document.getElementById("nick");
+  const avatarFile = document.getElementById("avatarFile");
+
+  let chatId = null;
+  let expires = null;
+  let myNick = null;
+  let myAvatar = null;
+
+  function generateAvatar(seed){
+    const c = document.createElement("canvas");
+    c.width = c.height = 64;
+    const x = c.getContext("2d");
+
+    const colors = ["#6ae3ff","#22c55e","#a855f7","#f97316","#ef4444"];
+    const bg = colors[seed.charCodeAt(0) % colors.length];
+
+    x.fillStyle = bg;
+    x.fillRect(0,0,64,64);
+
+    x.fillStyle = "#000";
+    x.font = "bold 28px sans-serif";
+    x.textAlign = "center";
+    x.textBaseline = "middle";
+    x.fillText(seed[0].toUpperCase(),32,36);
+
+    return c.toDataURL();
+  }
+
+  async function loadMe(){
+    const r = await fetch("/api/me",{headers:{ "x-code":localStorage.code }});
+    const me = await r.json();
+
+    myNick = me?.nickname || localStorage.code;
+    myAvatar = me?.avatar || generateAvatar(myNick);
+
+    nickInput.value = myNick;
+
+    if(!me?.avatar){
+      await saveSettings(true);
+    }
+  }
+
+  function openSettings(){ settingsModal.classList.remove("hidden"); }
+  function closeSettings(){ settingsModal.classList.add("hidden"); }
+
+  document.getElementById("settingsBtn").onclick = openSettings;
+  document.getElementById("closeSettings").onclick = closeSettings;
+
+  settingsModal.onclick = e=>{
+    if(e.target === settingsModal) closeSettings();
+  };
+
+  document.addEventListener("keydown", e=>{
+    if(e.key === "Escape") closeSettings();
+  });
+
+  async function saveSettings(auto=false){
+    let avatar = myAvatar;
+
+    if(avatarFile.files[0]){
+      avatar = await new Promise(res=>{
+        const r = new FileReader();
+        r.onload = ()=>res(r.result);
+        r.readAsDataURL(avatarFile.files[0]);
+      });
+    }
+
+    await fetch("/api/me",{
+      method:"POST",
+      headers:{
+        "Content-Type":"application/json",
+        "x-code":localStorage.code
+      },
+      body:JSON.stringify({ nickname:nickInput.value, avatar })
+    });
+
+    myNick = nickInput.value;
+    myAvatar = avatar;
+
+    if(!auto){
+      status.textContent = "✅ Settings saved";
+      closeSettings();
+    }
+  }
+
+  document.getElementById("saveSettings").onclick = saveSettings;
+
+  function formatTime(ts){
+    const d = new Date(Number(ts));
+    return isNaN(d.getTime()) ? "" :
+      d.toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});
+  }
+
+  setInterval(()=>{
+    if(!expires) return;
+    const d = expires - Date.now();
+    timer.textContent = d<=0 ? "Chat expired"
+      : `Expires in ${Math.floor(d/3600000)}h ${Math.floor(d/60000)%60}m`;
+  },1000);
+
+  async function postMessage(content, author, avatar){
+    await fetch("/api/message",{
+      method:"POST",
+      headers:{ "Content-Type":"application/json" },
+      body:JSON.stringify({ chatId, author, avatar, content })
+    });
+  }
+
+  async function systemMessage(text){
+    await postMessage(text,"system",null);
+  }
+
+  document.getElementById("createBtn").onclick = async ()=>{
+    const r = await fetch("/api/chat/create",{
+      method:"POST",
+      headers:{ "Content-Type":"application/json" },
+      body:JSON.stringify({ name:room.value, password:pass.value })
+    });
+    if(!r.ok){ status.textContent="❌ Chat exists"; return; }
+    const j = await r.json();
+    chatId=j.chatId; expires=j.expires;
+    await systemMessage(`🟢 ${myNick} created the chat`);
+    load();
+  };
+
+  document.getElementById("joinBtn").onclick = async ()=>{
+    const r = await fetch("/api/chat/join",{
+      method:"POST",
+      headers:{ "Content-Type":"application/json" },
+      body:JSON.stringify({ name:room.value, password:pass.value })
+    });
+    if(!r.ok){ status.textContent="❌ Join failed"; return; }
+    const j = await r.json();
+    chatId=j.chatId; expires=j.expires;
+    await systemMessage(`🟢 ${myNick} joined the chat`);
+    load();
+  };
+
+  document.getElementById("leaveBtn").onclick = async ()=>{
+    if(chatId) await systemMessage(`🔴 ${myNick} left the chat`);
+    chatId=null; expires=null;
+    messages.innerHTML="";
+    status.textContent="🚪 You left the chat";
+  };
+
+  document.getElementById("extendBtn").onclick = async ()=>{
+    if(!chatId) return;
+    const r = await fetch("/api/chat/extend",{
+      method:"POST",
+      headers:{ "Content-Type":"application/json" },
+      body:JSON.stringify({ chatId })
+    });
+    expires = (await r.json()).expires;
+  };
+
+  document.getElementById("sendBtn").onclick = async ()=>{
+    if(!msg.value || !chatId) return;
+    await postMessage(msg.value,myNick,myAvatar);
+    msg.value="";
+    load();
+  };
+
+  document.getElementById("fileBtn").onclick = ()=>fileInput.click();
+
+  fileInput.onchange = async ()=>{
+    const f = fileInput.files[0];
+    if(!f || !chatId) return;
+
+    const r = new FileReader();
+    r.onload = async ()=>{
+      if(f.type.startsWith("image/")){
+        await postMessage(r.result,myNick,myAvatar);
+      }else{
+        await postMessage(JSON.stringify({
+          type:"file",
+          name:f.name,
+          mime:f.type,
+          data:r.result.split(",")[1]
+        }),myNick,myAvatar);
+      }
+      load();
+    };
+    r.readAsDataURL(f);
+  };
+
+  async function load(){
+    const r = await fetch("/api/messages/"+chatId);
+    const arr = await r.json();
+
+    messages.innerHTML = arr.map(m=>{
+      const t = `<span class="time">${formatTime(m.created)}</span>`;
+
+      if(m.author==="system")
+        return `<div class="msg system">${t}${m.content}</div>`;
+
+      if(m.content.startsWith("data:image"))
+        return `<div class="msg">${t}<img src="${m.avatar}" class="avatar"><b>${m.author}</b><br><img src="${m.content}" class="img-msg"></div>`;
+
+      if(m.content.startsWith("{")){
+        const f = JSON.parse(m.content);
+        return `<div class="msg">${t}<img src="${m.avatar}" class="avatar"><b>${m.author}</b><br>📎 <a download="${f.name}" href="data:${f.mime};base64,${f.data}">${f.name}</a></div>`;
+      }
+
+      return `<div class="msg">${t}<img src="${m.avatar}" class="avatar"><b>${m.author}</b>: ${m.content}</div>`;
+    }).join("");
+  }
+
+  loadMe();
+});
+</script>
+
+</body>
+</html>
